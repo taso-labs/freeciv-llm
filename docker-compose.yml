@@ -1,0 +1,242 @@
+services:
+  fciv-net:
+    image: freeciv/fciv-net
+    build:
+      context: .
+    container_name: fciv-net
+    command: [ "sleep", "infinity" ]
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    sysctls:
+      - net.core.somaxconn=8192
+      - net.ipv4.tcp_max_syn_backlog=8192
+    ports:
+      - "8002:8002"  # freeciv-proxy for LLM
+      - "8003:8003"  # LLM gateway API
+    environment:
+      # Database Configuration
+      - DB_HOST=db
+      - DB_USER=docker
+      - DB_PASSWORD=changeme
+      - DB_NAME=freeciv_web
+      # LLM Gateway Configuration
+      - CACHE_HMAC_SECRET=${CACHE_HMAC_SECRET:-75d6fd1ee3fb974b9a04f64eae2d48f2d7acdbc294cda59bc75485bcfe0bf861}
+      - API_KEY_SECRET=${API_KEY_SECRET:-test12345678901234567890123456789012}
+      - LLM_API_TOKENS=${LLM_API_TOKENS:-test-token-fc3d-001,test-token-fc3d-002}
+      #
+      # TIMEOUT CONFIGURATION - Keep these in sync!
+      # ──────────────────────────────────────────────────────────────────────
+      # SESSION_TIMEOUT_SECONDS: How long a suspended session stays reconnectable (Python)
+      #   - After this, session is terminated and game state is lost
+      #   - Default: 3600s (1 hour)
+      #
+      # SESSION_SUSPENSION_TIMEOUT_SECS: Stale paused-session cleanup threshold (Python)
+      #   - When agent disconnects mid-game, session is paused for this duration
+      #   - Agent can reconnect and resume without losing player_id
+      #   - Default: 1800s (30 minutes) — balances reconnect window vs port pool health
+      #   - Games that end (ENDGAME_REPORT or admin stop) release ports immediately
+      #     regardless of this timeout
+      #   - For late reconnection (after this expires), agent must pass player_id in llm_connect
+      #
+      # STALE_ALLOCATION_THRESHOLD_MINUTES: Port cleanup threshold (Java, in Tomcat)
+      #   - Set via: JAVA_OPTS=-Dfreeciv.stale.allocation.threshold.minutes=10
+      #   - Allocations without activity for this long are auto-released
+      #   - Default: 10 minutes
+      #   - MUST be < SESSION_TIMEOUT_SECONDS/60 to avoid releasing ports for active sessions
+      #
+      # Recommended relationship:
+      #   STALE_ALLOCATION_THRESHOLD > typical game pause duration
+      #   STALE_ALLOCATION_THRESHOLD > SESSION_SUSPENSION_TIMEOUT_SECS/60 (Java defers to Python's smarter cleanup)
+      #   STALE_ALLOCATION_THRESHOLD < SESSION_TIMEOUT (allow reconnect before cleanup)
+      # ──────────────────────────────────────────────────────────────────────
+      - SESSION_TIMEOUT_SECONDS=${SESSION_TIMEOUT_SECONDS:-3600}
+      - SESSION_SUSPENSION_TIMEOUT_SECS=${SESSION_SUSPENSION_TIMEOUT_SECS:-1800}
+      # Effective reconnect window = min(SESSION_SUSPENSION_TIMEOUT_SECS, DEAD_CIVCOM_TTL_SECS)
+      # CivCom TTL should be >= session suspension timeout to avoid premature state loss
+      - DEAD_CIVCOM_TTL_SECS=${DEAD_CIVCOM_TTL_SECS:-7200}
+      - MAX_LLM_AGENTS=${MAX_LLM_AGENTS:-10}
+      - MAX_SESSIONS_PER_PLAYER=${MAX_SESSIONS_PER_PLAYER:-3}
+      - CACHE_TTL_SECONDS=${CACHE_TTL_SECONDS:-5}
+      - REQUESTS_PER_SECOND=${REQUESTS_PER_SECOND:-10}
+      - BURST_CAPACITY=${BURST_CAPACITY:-100}
+      - DEFAULT_CIVSERVER_PORT=${DEFAULT_CIVSERVER_PORT:-6001}
+      # Redis Configuration
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      # Local streaming configuration (used by LocalStreamManager)
+      - STREAMING_MODE=disabled
+      - STREAMER_IMAGE_LOCAL=freeciv3d-streaming
+      - DOCKER_NETWORK=freeciv3d_default
+      - LOCAL_RTMP_BASE_URL=rtmp://mediamtx:1935
+      - LOCAL_FREECIV_WEB_URL=http://host.docker.internal:8080
+    volumes:
+      - ./freeciv-web:/docker/freeciv-web-shared
+      # Development only: Enable hot-reload for freeciv-proxy changes
+      # Remove or make read-only (:ro) in production deployments
+      - ./freeciv-proxy:/docker/freeciv-proxy
+      - ./llm-gateway:/docker/llm-gateway
+      - ./logs:/docker/logs
+      # Docker socket for LocalStreamManager to create streaming containers on-demand
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      flyway:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      truncate_servers_table:
+        condition: service_completed_successfully
+    user: docker
+    # Add docker user to root group for Docker socket access (LocalStreamManager)
+    # The Docker socket is owned by root:root, so we need group access
+    group_add:
+      - "root"
+    # Check both the webapp and an example freeciv-proxy instance so the
+    # container is considered healthy only after proxy endpoints are ready.
+    healthcheck:
+      test: [ "CMD", "curl", "-o", "/dev/null", "-sf", "http://localhost:8080/about", "http://localhost:7001/status" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  db:
+    image: mariadb:11.7
+    container_name: fciv-db
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: changeme
+      MYSQL_DATABASE: freeciv_web
+      MYSQL_USER: docker
+      MYSQL_PASSWORD: changeme
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: [ "CMD", "healthcheck.sh", "--connect", "--innodb_initialized" ]
+      start_period: 1m
+      start_interval: 10s
+      interval: 1m
+      timeout: 5s
+      retries: 3
+
+  truncate_servers_table:
+    image: mariadb:11.7
+    container_name: fciv-truncate-servers
+    depends_on:
+      db:
+        condition: service_healthy
+      flyway:
+        condition: service_completed_successfully
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: freeciv_web
+      MYSQL_USER: docker
+      MYSQL_PASSWORD: changeme
+    command: [ "mariadb", "-u", "${MYSQL_USER:-docker}", "--password=${MYSQL_PASSWORD:-changeme}", "-h", "${MYSQL_HOST:-db}", "-D", "${MYSQL_DATABASE:-freeciv_web}", "-e", "TRUNCATE TABLE servers;" ]
+    restart: "no"
+
+  flyway:
+    image: flyway/flyway:11.14.1
+    container_name: fciv-flyway
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      # Mount the SQL migration files that live in the project
+      - ./freeciv-web/src/main/resources/db/migration:/flyway/sql:ro
+    environment:
+      FLYWAY_URL: jdbc:mariadb://db:3306/freeciv_web?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
+      FLYWAY_USER: docker
+      FLYWAY_PASSWORD: changeme
+    # Allow Flyway to retry connecting while the DB finishes starting. We
+    # explicitly set the migrations location to avoid the future deprecation
+    # warning about scanning 'sql'. Increase retries and interval for slow DB
+    # startups.
+    command: [ "-connectRetries=60", "-connectRetriesInterval=2", "-locations=filesystem:/flyway/sql", "migrate" ]
+    restart: "no"
+
+  redis:
+    image: redis:8
+    container_name: fciv-redis
+    # For local development we run Redis without a password by default. To enable
+    # authentication set the REDIS_PASSWORD environment variable before running
+    # docker-compose (and update `REDIS_PASSWORD` in other services accordingly).
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+
+  nginx:
+    image: nginx:1.29
+    container_name: fciv-nginx
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    sysctls:
+      - net.core.somaxconn=8192
+      - net.ipv4.tcp_max_syn_backlog=8192
+    ports:
+      - "8080:80"              # nginx web interface
+      - "4002:4002"            # publite2 status
+      - "6000-6009:6000-6009"  # game servers (direct TCP)
+      - "8888:8080"            # web-llm chat
+    volumes:
+      # Server config is provided directly in conf.d to avoid mount-order issues
+      - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./config/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./config/nginx/snippets:/etc/nginx/snippets:ro
+      - ./freeciv-web:/docker/freeciv-web-shared:ro
+    depends_on:
+      fciv-net:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # =============================================================================
+  # Local Streaming Services
+  # =============================================================================
+  # Streaming containers are created ON-DEMAND by llm-gateway's LocalStreamManager
+  # when a game is ready (agent authenticates successfully). This mirrors production
+  # where K8s Jobs are created dynamically.
+  #
+  # View streams at (once a game is active):
+  #   Global:  http://localhost:8890/stream/global/index.m3u8 (HLS)
+  #   Player1: http://localhost:8890/stream/player1/index.m3u8 (HLS)
+  #   Player2: http://localhost:8890/stream/player2/index.m3u8 (HLS)
+  # Or use VLC: vlc http://localhost:8890/stream/global/index.m3u8
+  #
+  # To disable streaming, set STREAMING_MODE=disabled in fciv-net environment
+
+  # Build-only service - creates the image used by LocalStreamManager
+  # This service never runs, it just ensures `docker compose build` builds the image
+  streamer-image:
+    build: ./streaming
+    image: freeciv3d-streaming
+    platform: linux/amd64  # Puppeteer image is AMD64-only
+    profiles: ["build-only"]  # Excluded from `docker compose up`, included in `docker compose build`
+
+  # Local RTMP/HLS server - receives streams from on-demand containers
+  mediamtx:
+    image: bluenviron/mediamtx:1.4.0
+    container_name: fciv-mediamtx
+    ports:
+      - "1935:1935"   # RTMP input
+      - "8890:8888"   # HLS output (8890 to avoid conflict with web-llm on 8888)
+      - "8891:8889"   # WebRTC output
+    restart: unless-stopped
+
+volumes:
+  mysql_data:
+  redis_data:
+  streaming_backup:  # Used by on-demand streaming containers for local backups
