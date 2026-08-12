@@ -262,7 +262,7 @@ class InputSanitizer:
                 sanitized['dest_x'] = int(action['dest_x'])
             if 'dest_y' in action:
                 sanitized['dest_y'] = int(action['dest_y'])
-            # Flat target coordinates (produced by _normalize_llm_action)
+            # Flat target coordinates (produced by _normalize_agent_action)
             if 'target_x' in action and 'target_y' in action:
                 sanitized['target_x'], sanitized['target_y'] = cls.sanitize_coordinates(
                     action['target_x'], action['target_y']

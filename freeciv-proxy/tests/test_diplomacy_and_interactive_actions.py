@@ -8,7 +8,7 @@ Covers:
 - Advanced spy action generation (6 new actions)
 - Expel unit action generation
 - Packet converter mappings for diplomacy actions
-- _normalize_llm_action() diplomacy support
+- _normalize_agent_action() diplomacy support
 - get_all_players_with_diplomacy() enrichment
 """
 
@@ -509,7 +509,7 @@ class TestExpelUnitAction:
 
 
 class TestNormalizeLlmDiplomacyAction:
-    """Test _normalize_llm_action handles diplomacy actions (Step 9)."""
+    """Test _normalize_agent_action handles diplomacy actions (Step 9)."""
 
     def _make_handler_stub(self):
         """Create a minimal LLMHandler-like object for normalize testing."""
