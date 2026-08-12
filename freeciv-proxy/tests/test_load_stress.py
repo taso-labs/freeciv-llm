@@ -17,7 +17,7 @@ import threading
 import sys
 import os
 from typing import List, Dict, Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -234,9 +234,12 @@ class TestLoadAndStress(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         """Set up test environment (normally the server would be running)"""
-        # Set required environment variables
-        os.environ['CACHE_HMAC_SECRET'] = 'test-secret-that-is-at-least-64-characters-long-for-testing-purposes-only'
-        os.environ['AUTH_ENABLED'] = 'false'  # Disable auth for load testing
+        env_patcher = patch.dict(os.environ, {
+            'CACHE_HMAC_SECRET': 'test-secret-that-is-at-least-64-characters-long-for-testing-purposes-only',
+            'AUTH_ENABLED': 'false',  # Disable auth for load testing
+        })
+        env_patcher.start()
+        cls.addClassCleanup(env_patcher.stop)
 
         # Create mock game environment (game_turn must be set to avoid Mock in cache keys)
         cls.mock_civcom = Mock()
@@ -501,15 +504,6 @@ class TestLoadAndStress(unittest.TestCase):
         # Verify memory doesn't grow excessively (allow 50MB growth)
         self.assertLess(memory_growth, 50, f"Memory grew by {memory_growth:.1f}MB, should be <50MB")
         self.assertGreater(request_count, 1000, "Should process >1000 requests in 30 seconds")
-
-    @classmethod
-    def tearDownClass(cls):
-        """Clean up after load tests"""
-        # Clean up environment
-        if 'CACHE_HMAC_SECRET' in os.environ:
-            del os.environ['CACHE_HMAC_SECRET']
-        if 'AUTH_ENABLED' in os.environ:
-            del os.environ['AUTH_ENABLED']
 
 
 if __name__ == '__main__':

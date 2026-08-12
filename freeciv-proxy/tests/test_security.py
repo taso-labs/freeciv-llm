@@ -694,6 +694,10 @@ class TestAuthenticationBypassPrevention(unittest.TestCase):
     def test_environment_based_bypass_protection(self):
         """Test that auth bypass only works in development environment"""
         mock_handler = Mock()
+        # Required: a bare Mock yields a truthy API key, so the result would depend on
+        # the shared authenticator's state and vary with test order.
+        mock_handler.get_argument.return_value = None
+        mock_handler.request.headers = {}
 
         from state_extractor import authenticate_request
 

@@ -88,8 +88,4 @@ jobs:
           LLM_API_TOKENS: 'test-token-123'
           API_KEY_SECRET: 'test-api-key-secret-for-ci'
         run: |
-          cd freeciv-proxy && python -m pytest tests/ -v --tb=short \
-            --ignore=tests/test_load_stress.py \
-            --ignore=tests/test_pause_resume.py \
-            --ignore=tests/test_state_extractor.py \
-            --ignore=tests/test_unit_move_format.py
+          cd freeciv-proxy && python -m pytest tests/ -v --tb=short

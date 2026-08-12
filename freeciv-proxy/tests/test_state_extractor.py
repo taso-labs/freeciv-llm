@@ -331,9 +331,13 @@ class TestStateExtractorHTTPEndpoints(AsyncHTTPTestCase):
     def setUp(self):
         super().setUp()
         # Auth bypass requires both AUTH_ENABLED=false AND ENVIRONMENT=development
-        os.environ['AUTH_ENABLED'] = 'false'
-        os.environ['ENVIRONMENT'] = 'development'
-        os.environ['CACHE_HMAC_SECRET'] = 'test-secret-that-is-at-least-64-characters-long-for-testing-purposes-only'
+        env_patcher = patch.dict(os.environ, {
+            'AUTH_ENABLED': 'false',
+            'ENVIRONMENT': 'development',
+            'CACHE_HMAC_SECRET': 'test-secret-that-is-at-least-64-characters-long-for-testing-purposes-only',
+        })
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
 
         # Register a mock CivCom in the global registry so handlers can find it
         self._mock_civcom = Mock()
@@ -403,8 +407,6 @@ class TestStateExtractorHTTPEndpoints(AsyncHTTPTestCase):
 
     def tearDown(self):
         civcom_registry.unregister_game('test_game_1', 'default')
-        for key in ['AUTH_ENABLED', 'ENVIRONMENT', 'CACHE_HMAC_SECRET']:
-            os.environ.pop(key, None)
         super().tearDown()
 
 
@@ -413,9 +415,12 @@ class TestIntegration(unittest.TestCase):
 
     def setUp(self):
         """Set up integration test environment"""
-        # Set environment variables for testing
-        os.environ['CACHE_HMAC_SECRET'] = 'test-secret-that-is-at-least-64-characters-long-for-testing-purposes-only'
-        os.environ['AUTH_ENABLED'] = 'false'  # Disable auth for integration tests
+        env_patcher = patch.dict(os.environ, {
+            'CACHE_HMAC_SECRET': 'test-secret-that-is-at-least-64-characters-long-for-testing-purposes-only',
+            'AUTH_ENABLED': 'false',  # Disable auth for integration tests
+        })
+        env_patcher.start()
+        self.addCleanup(env_patcher.stop)
 
         # Create test instances
         self.cache = StateCache(ttl=5, max_size_kb=4)
@@ -539,11 +544,6 @@ class TestIntegration(unittest.TestCase):
     def tearDown(self):
         """Clean up after integration tests"""
         self.cache.clear()
-        # Clean up environment
-        if 'CACHE_HMAC_SECRET' in os.environ:
-            del os.environ['CACHE_HMAC_SECRET']
-        if 'AUTH_ENABLED' in os.environ:
-            del os.environ['AUTH_ENABLED']
 
 
 class TestPerformanceRequirements(unittest.TestCase):
