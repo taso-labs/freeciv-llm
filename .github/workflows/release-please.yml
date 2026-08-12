@@ -23,6 +23,9 @@ jobs:
       - uses: googleapis/release-please-action@v4
         id: release
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          # Falls back to the built-in GITHUB_TOKEN when no PAT is configured.
+          # The job-level permissions block above grants the contents/pull-requests
+          # write access release-please needs to open and update release PRs.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
