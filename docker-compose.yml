@@ -77,7 +77,7 @@ services:
       # Remove or make read-only (:ro) in production deployments
       - ./freeciv-proxy:/docker/freeciv-proxy
       - ./llm-gateway:/docker/llm-gateway
-      - ./logs:/docker/logs
+      - logs_data:/docker/logs
       # Docker socket for LocalStreamManager to create streaming containers on-demand
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
@@ -239,4 +239,5 @@ services:
 volumes:
   mysql_data:
   redis_data:
+  logs_data:
   streaming_backup:  # Used by on-demand streaming containers for local backups

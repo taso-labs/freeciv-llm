@@ -6,6 +6,14 @@ on:
   - workflow_dispatch
 
 jobs:
+  compose-config:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4.1.1
+      - name: Validate Compose logs volume
+        run: bash tests/test_compose_logs_volume.sh
+
   # Job 1: Validate Flyway migrations against MySQL 8.0
   flyway-migrations:
     runs-on: ubuntu-latest
